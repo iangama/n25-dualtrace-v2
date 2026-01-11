@@ -1,0 +1,32 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  claimId   String
+  author    String
+  body      String
+  createdAt DateTime @default(now())
+  reactions Reaction[]
+}
+
+model Reaction {
+  id        String   @id @default(cuid())
+  commentId String
+  comment   Comment  @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  kind      String
+  createdAt DateTime @default(now())
+}
+
+model ViewEvent {
+  id        String   @id @default(cuid())
+  claimId   String
+  createdAt DateTime @default(now())
+  @@index([claimId, createdAt])
+}

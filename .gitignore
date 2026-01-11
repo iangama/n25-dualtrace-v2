@@ -1,0 +1,27 @@
+# deps
+**/node_modules
+**/.pnpm-store
+**/.yarn
+**/.npm
+
+# builds
+**/dist
+**/build
+**/.vite
+**/.next
+**/.cache
+
+# env
+.env
+.env.*
+!.env.example
+
+# logs
+*.log
+
+# docker volumes (local)
+pgdata
+grafana
+
+# misc
+.DS_Store

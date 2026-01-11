@@ -1,0 +1,168 @@
+name: n25-dualtrace-v2
+
+services:
+  traefik:
+    image: traefik:v2.11
+    command:
+      - --entrypoints.web.address=:${PUBLIC_HTTP_PORT}
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=n25_edge
+      - --accesslog=true
+      - --log.level=INFO
+    ports:
+      - "${PUBLIC_HTTP_PORT}:${PUBLIC_HTTP_PORT}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [edge]
+    healthcheck:
+      test: ["CMD", "traefik", "version"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [core]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    networks: [core]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  core-api:
+    build:
+      context: ./services/core-api
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: ${CORE_DATABASE_URL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [core, edge]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=n25_edge
+      - traefik.http.routers.core.rule=PathPrefix(`/api/core`)
+      - traefik.http.routers.core.entrypoints=web
+      - traefik.http.routers.core.priority=120
+      - traefik.http.services.core.loadbalancer.server.port=3001
+    healthcheck:
+      test:
+        ["CMD","node","-e","require('http').get('http://localhost:3001/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  social-api:
+    build:
+      context: ./services/social-api
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: 3002
+      DATABASE_URL: ${SOCIAL_DATABASE_URL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [core, edge]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=n25_edge
+      - traefik.http.routers.social.rule=PathPrefix(`/api/social`)
+      - traefik.http.routers.social.entrypoints=web
+      - traefik.http.routers.social.priority=130
+      - traefik.http.services.social.loadbalancer.server.port=3002
+    healthcheck:
+      test:
+        ["CMD","node","-e","require('http').get('http://localhost:3002/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    networks: [edge, core]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=n25_edge
+      - traefik.http.routers.prom.rule=PathPrefix(`/prometheus`)
+      - traefik.http.routers.prom.entrypoints=web
+      - traefik.http.routers.prom.priority=110
+      - traefik.http.middlewares.prom-stripprefix.stripprefix.prefixes=/prometheus
+      - traefik.http.routers.prom.middlewares=prom-stripprefix
+      - traefik.http.services.prom.loadbalancer.server.port=9090
+
+  grafana:
+    image: grafana/grafana:11.1.4
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_SERVER_ROOT_URL: "%(protocol)s://%(domain)s:%(http_port)s/grafana/"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+    volumes:
+      - grafana:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+    networks: [edge, core]
+    depends_on:
+      prometheus:
+        condition: service_started
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=n25_edge
+      - traefik.http.routers.grafana.rule=PathPrefix(`/grafana`)
+      - traefik.http.routers.grafana.entrypoints=web
+      - traefik.http.routers.grafana.priority=105
+      - traefik.http.services.grafana.loadbalancer.server.port=3000
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+    depends_on:
+      core-api:
+        condition: service_healthy
+      social-api:
+        condition: service_healthy
+    networks: [edge]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=n25_edge
+      - traefik.http.routers.web.rule=(PathPrefix(`/`) && !PathPrefix(`/api`) && !PathPrefix(`/prometheus`) && !PathPrefix(`/grafana`))
+      - traefik.http.routers.web.entrypoints=web
+      - traefik.http.routers.web.priority=10
+      - traefik.http.services.web.loadbalancer.server.port=3000
+
+networks:
+  edge:
+    name: n25_edge
+  core:
+    name: n25_core
+
+volumes:
+  pgdata: {}
+  grafana: {}

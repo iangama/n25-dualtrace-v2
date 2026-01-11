@@ -1,0 +1,54 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Claim {
+  id        String   @id @default(cuid())
+  title     String
+  body      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  evidences Evidence[]
+  snapshots EvaluationSnapshot[]
+  conflicts Conflict[]
+}
+
+model Evidence {
+  id        String   @id @default(cuid())
+  claimId   String
+  claim     Claim    @relation(fields: [claimId], references: [id], onDelete: Cascade)
+
+  kind      String
+  source    String
+  note      String?
+  weight    Int      @default(1)
+
+  createdAt DateTime @default(now())
+}
+
+model Conflict {
+  id          String   @id @default(cuid())
+  claimId     String
+  claim       Claim    @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  description String
+  createdAt   DateTime @default(now())
+}
+
+model EvaluationSnapshot {
+  id        String   @id @default(cuid())
+  claimId   String
+  claim     Claim    @relation(fields: [claimId], references: [id], onDelete: Cascade)
+
+  score     Int
+  state     String
+  rationale String
+  createdAt DateTime @default(now())
+
+  @@index([claimId, createdAt])
+}
